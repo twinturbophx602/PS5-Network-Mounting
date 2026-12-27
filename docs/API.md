@@ -16,12 +16,14 @@ The control panel (`text/html`).
 {
   "state": "ready",
   "service": "ps5-network-mounting",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "mode": "in-process",
   "port": 18080,
   "url": "http://192.168.1.20:18080",
   "urls": ["http://192.168.1.20:18080"],
   "browser_launched": true,
+  "settings_saved": true,
+  "saved_connection": {"protocol":"smb","host":"192.168.0.5","port":0,"remote_path":"12tb/roms","username":"user"},
   "mounted": true,
   "can_disconnect": true,
   "share_state": "NFS v3, export /volume1/PS2",
@@ -39,6 +41,7 @@ The control panel (`text/html`).
 ```
 
 `protocol`, `endpoint`, `share_state` and `last_error` are `null` when they do not apply.
+`saved_connection` is `null` when no settings have been saved. It never includes a password.
 `endpoint` omits the port when the protocol default is in use. `mode` is always `in-process`:
 the payload serves the share itself.
 
@@ -50,7 +53,7 @@ diagnostic: it tells you whether FUSE-based software can work on this console at
 ```json
 {
   "service": "ps5-network-mounting",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "mode": "in-process",
   "used_by_payload": false,
   "fuse": {
@@ -109,6 +112,10 @@ written to the diagnostic log.
 
 Success returns `200` with the status object. Failures:
 
+On a successful mount the payload also saves the connection in a private console file.
+If that write fails, the share remains attached and the response includes a
+`settings_warning` string. The password is never returned by the API.
+
 | Status | `error` | Cause |
 |---|---|---|
 | `400` | `invalid_json`, `invalid_request`, `invalid_host`, `invalid_remote_path`, `invalid_port`, `unsafe_mountpoint`, `unsupported_protocol` | request rejected before connecting |
@@ -116,6 +123,16 @@ Success returns `200` with the status object. Failures:
 | `500` | `mount_failed` | the server refused, authenticated wrongly, or the root is unreadable; `message` carries the detail |
 
 A second mount while a share is attached returns `500` with an explanation; disconnect first.
+
+## `POST /api/v1/reconnect`
+
+Reconnects using the saved settings without submitting the password from the browser.
+Returns the status object, or `404` if no settings are saved. Disconnect before reconnecting.
+
+## `POST /api/v1/forget`
+
+Removes the saved connection and credential file. An active share stays attached until
+disconnected. Returns the status object.
 
 ## `POST /api/v1/unmount`
 
