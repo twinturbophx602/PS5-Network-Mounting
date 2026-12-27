@@ -12,6 +12,7 @@
 
 #include "diagnostic_log.hpp"
 #include "share.hpp"
+#include "share_root.hpp"
 
 namespace ps5nm {
 
@@ -36,8 +37,8 @@ bool MountBackend::Mount(const std::string& protocol, const std::string& host, i
         last_result_ = "Mount rejected";
         return false;
     }
-    if (mountpoint != "/hostapp") {
-        if (error) *error = "For safety, this payload only serves the /hostapp root.";
+    if (!IsSafeShareRoot(mountpoint)) {
+        if (error) *error = "The in-process share root must be /hostapp or a safe path under /data (for example /data/roms).";
         last_error_ = error ? *error : "Unsafe mountpoint.";
         last_result_ = "Mount rejected";
         return false;
@@ -125,7 +126,7 @@ bool MountBackend::Mount(const std::string& protocol, const std::string& host, i
     }
 
     last_error_.clear();
-    last_result_ = std::string(protocol == "smb" ? "SMB" : "NFS") + " share attached read-only at " + mountpoint + ".";
+    last_result_ = std::string(protocol == "smb" ? "SMB" : "NFS") + " share connected in this payload at " + mountpoint + "; other apps cannot see it.";
     LogEvent("INFO", protocol.c_str(), last_result_);
     return true;
 #endif
@@ -133,8 +134,8 @@ bool MountBackend::Mount(const std::string& protocol, const std::string& host, i
 
 bool MountBackend::Unmount(const std::string& mountpoint, std::string* error) {
     LogEvent("INFO", "mount", "Unmount requested for " + mountpoint);
-    if (mountpoint != "/hostapp") {
-        if (error) *error = "For safety, this payload only manages the /hostapp root.";
+    if (mountpoint != Vfs::Instance().Root()) {
+        if (error) *error = "The share root does not match the active connection.";
         last_error_ = error ? *error : "Unsafe mountpoint.";
         return false;
     }

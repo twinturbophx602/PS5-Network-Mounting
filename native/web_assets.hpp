@@ -350,7 +350,7 @@ footer {
       <div class="brand-icon">P</div>
       <div>
         <h1>PS5 Network Mounting</h1>
-        <div class="brand-sub">NFS &amp; SMB Share Layer · In-Process /hostapp · Prospero Control</div>
+        <div class="brand-sub">NFS &amp; SMB Share Layer · Editable In-Process Root · Prospero Control</div>
       </div>
     </div>
     <div class="header-status">
@@ -363,7 +363,7 @@ footer {
   <section class="panel">
     <div class="panel-head">
       <h2>Remote Share Configuration</h2>
-      <p class="sub">Serve an NFS export or Windows/SMB share under /hostapp.</p>
+      <p class="sub">Serve an NFS export or Windows/SMB share inside this payload at the selected root.</p>
     </div>
     <div class="panel-body">
       <form id="connectForm">
@@ -409,9 +409,9 @@ footer {
         </div>
 
         <div class="field">
-          <label for="mountpoint">Share Root</label>
-          <input id="mountpoint" name="mountpoint" value="/hostapp" required readonly>
-          <div class="hint">Every path under this root is answered by the payload itself; nothing else on the console is touched.</div>
+          <label for="mountpoint">In-Process Share Root</label>
+          <input id="mountpoint" name="mountpoint" value="/hostapp" placeholder="/hostapp or /data/roms" required>
+          <div class="hint">Use /hostapp or a safe path under /data. This routes only this payload's file calls; other PS5 apps and PS5Upload cannot see the share.</div>
         </div>
 
         <div class="actions">
@@ -424,7 +424,8 @@ footer {
           <button class="btn-secondary" id="errorLogBtn" type="button">Download Error Log</button>
           <button class="btn-secondary" id="fuseBtn" type="button">Check FUSE Support</button>
           <button class="btn-secondary" id="browserBtn" type="button">Open Console Browser</button>
-          <button class="btn-secondary" id="shortcutBtn" type="button">Add Home Screen Shortcut</button>
+          <button class="btn-secondary" id="shortcutBtn" type="button">Add Panel Browser Shortcut</button>
+          <button class="btn-danger" id="removeShortcutBtn" type="button">Remove Panel Shortcut</button>
         </div>
       </form>
 
@@ -446,7 +447,7 @@ footer {
         <div class="statrow"><span>Share Layer</span><strong id="shareLayer">In-process</strong></div>
         <div class="statrow"><span>Active Protocol</span><strong id="statusProtocol">—</strong></div>
         <div class="statrow"><span>Remote Endpoint</span><strong id="endpoint">—</strong></div>
-        <div class="statrow"><span>Share Root</span><strong id="mountpointStatus">/hostapp</strong></div>
+        <div class="statrow"><span>In-Process Root</span><strong id="mountpointStatus">/hostapp</strong></div>
         <div class="statrow"><span>Share State</span><strong id="shareState">Idle</strong></div>
         <div class="statrow"><span>Next Launch</span><strong id="savedState">Needs setup</strong></div>
         <div class="statrow"><span>Open Files</span><strong id="openFiles">0</strong></div>
@@ -456,7 +457,7 @@ footer {
       </div>
 
       <div class="warning-box">
-        <strong>In-process share layer:</strong> the payload answers file calls under <span class="pmgr-mono">/hostapp</span> itself, using libnfs and libsmb2. No kernel mount or FUSE device is involved, so only code running inside this payload sees the share. Regular files are mapped read-only and executable (0555).
+        <strong>Not a system mount:</strong> the payload answers its own file calls under the chosen root using libnfs and libsmb2. Other apps, including PS5Upload, see the ordinary local folder. A real shared mount requires a working kernel FUSE device or equivalent mount provider. Regular files in this layer are read-only and executable (0555).
       </div>
     </div>
   </aside>
@@ -471,7 +472,7 @@ footer {
 (() => {
   const $ = id => document.getElementById(id);
   const form = $('connectForm'), protocol = $('protocol');
-  let initialized = false;
+  let initialized = false, activeRoot = '';
   const defaultPorts = { nfs: 2049, smb: 445 };
   const descriptions = {
     nfs: [
@@ -558,6 +559,7 @@ footer {
         $('host').value = saved.host || '';
         $('remotePath').value = saved.remote_path || '';
         $('username').value = saved.username || '';
+        $('mountpoint').value = saved.mountpoint || '/hostapp';
         $('password').value = '';
         $('customPort').checked = !!saved.port;
         $('port').disabled = !saved.port;
@@ -575,8 +577,9 @@ footer {
     $('shareLayer').textContent = data.mode === 'in-process' ? 'In-process' : (data.mode || 'In-process');
     $('statusProtocol').textContent = data.protocol ? data.protocol.toUpperCase() : '—';
     $('endpoint').textContent = data.endpoint || '—';
-    $('mountpointStatus').textContent = data.mountpoint || $('mountpoint').value || '/hostapp';
-    $('shareState').textContent = data.share_state || (data.mounted ? 'Attached' : 'Idle');
+    activeRoot = data.mounted ? data.mountpoint : '';
+    $('mountpointStatus').textContent = activeRoot || $('mountpoint').value || '/hostapp';
+    $('shareState').textContent = data.mounted ? 'Connected in payload only' : 'Idle';
     $('savedState').textContent = data.settings_saved ? 'Auto-connect; panel hidden' : 'Setup panel opens';
     $('openFiles').textContent = String(data.open_files != null ? data.open_files : 0);
     $('requestsServed').textContent = String(data.requests != null ? data.requests : 0);
@@ -585,7 +588,7 @@ footer {
 
     const pill = $('statusPill');
     if (data.mounted) {
-      pill.innerHTML = '<span class="pmgr-live-dot"></span>Attached';
+      pill.innerHTML = '<span class="pmgr-live-dot"></span>In-process connected';
       pill.className = 'pill good';
     } else {
       pill.innerHTML = '<span class="pmgr-live-dot"></span>Ready';
@@ -691,6 +694,17 @@ footer {
     }
   });
 
+  $('removeShortcutBtn').addEventListener('click', async () => {
+    if (!confirm('Remove this project’s panel browser shortcut files from /data/homebrew/HBRW00001?')) return;
+    $('removeShortcutBtn').disabled = true;
+    try {
+      const result = await api('/shortcut/remove', { method: 'POST', body: '{}' });
+      setNotice(result.message || 'Panel shortcut removed.', 'ok');
+    } catch (err) {
+      setNotice('Shortcut removal failed: ' + err.message, 'error');
+    } finally { $('removeShortcutBtn').disabled = false; }
+  });
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const btn = $('connectBtn');
@@ -713,8 +727,8 @@ footer {
     try {
       const result = await api('/mount', { method: 'POST', body: JSON.stringify(body) });
       $('password').value = '';
-      setNotice(result.settings_warning ? 'Share attached, but settings were not saved: ' + result.settings_warning :
-        'Share attached and saved for the next launch.', result.settings_warning ? 'error' : 'ok');
+      setNotice(result.settings_warning ? 'Connected in this payload, but settings were not saved: ' + result.settings_warning :
+        'Connected in this payload and saved for the next launch. Other apps cannot see the share.', result.settings_warning ? 'error' : 'ok');
       await refresh();
     } catch (err) {
       setNotice('Attach failed: ' + err.message, 'error');
@@ -728,7 +742,7 @@ footer {
     $('disconnectBtn').disabled = true;
     setNotice('Detaching the share…', 'info');
     try {
-      const result = await api('/unmount', { method: 'POST', body: JSON.stringify({ mountpoint: $('mountpoint').value.trim() }) });
+      const result = await api('/unmount', { method: 'POST', body: JSON.stringify({ mountpoint: activeRoot }) });
       setNotice(result.message || 'Share detached.', 'ok');
       await refresh();
     } catch (err) {

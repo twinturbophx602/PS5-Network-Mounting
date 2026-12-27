@@ -12,6 +12,7 @@ struct SavedSettings {
     std::string remote_path;
     std::string username;
     std::string password;
+    std::string mountpoint = "/hostapp";
 };
 
 bool LoadSavedSettings(SavedSettings* out, std::string* error = nullptr);

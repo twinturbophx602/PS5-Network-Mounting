@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "json.hpp"
+#include "share_root.hpp"
 
 namespace ps5nm {
 namespace {
@@ -85,7 +86,8 @@ bool Valid(const SavedSettings& s) {
         s.remote_path.find_first_of("?#\\\r\n") == std::string::npos &&
         (s.protocol != "nfs" || s.remote_path.front() == '/') &&
         (s.protocol != "smb" || s.remote_path.front() != '/') &&
-        s.username.size() <= 1024 && s.password.size() <= 4096;
+        s.username.size() <= 1024 && s.password.size() <= 4096 &&
+        IsSafeShareRoot(s.mountpoint);
 }
 
 }  // namespace
@@ -121,7 +123,9 @@ bool LoadSavedSettings(SavedSettings* out, std::string* error) {
     close(fd);
     JsonValue json;
     if (done != data.size() || !JsonValue::Parse(data, json) || !json.IsObject() ||
-        json.GetInt("version") != 1 || !json.Has("port") || !json.Has("username") || !json.Has("password")) {
+        (json.GetInt("version") != 1 && json.GetInt("version") != 2) ||
+        !json.Has("port") || !json.Has("username") || !json.Has("password") ||
+        (json.GetInt("version") == 2 && !json.Has("mountpoint"))) {
         Fail(error, "Saved settings are incomplete or malformed.");
         return false;
     }
@@ -132,6 +136,7 @@ bool LoadSavedSettings(SavedSettings* out, std::string* error) {
     s.remote_path = json.GetString("remote_path");
     s.username = json.GetString("username");
     s.password = json.GetString("password");
+    if (json.GetInt("version") == 2) s.mountpoint = json.GetString("mountpoint");
     if (!Valid(s)) {
         Fail(error, "Saved settings contain invalid share details.");
         return false;
@@ -146,10 +151,11 @@ bool SaveSettings(const SavedSettings& s, std::string* error) {
         if (!Valid(s)) Fail(error, "Share settings are invalid.");
         return false;
     }
-    const std::string data = "{\"version\":1,\"protocol\":" + Escape(s.protocol) +
+    const std::string data = "{\"version\":2,\"protocol\":" + Escape(s.protocol) +
         ",\"host\":" + Escape(s.host) + ",\"port\":" + std::to_string(s.port) +
         ",\"remote_path\":" + Escape(s.remote_path) +
-        ",\"username\":" + Escape(s.username) + ",\"password\":" + Escape(s.password) + "}\n";
+        ",\"username\":" + Escape(s.username) + ",\"password\":" + Escape(s.password) +
+        ",\"mountpoint\":" + Escape(s.mountpoint) + "}\n";
     if (data.size() > kMaxSettingsBytes) {
         Fail(error, "Share settings are too large.");
         return false;

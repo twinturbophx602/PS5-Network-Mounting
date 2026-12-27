@@ -29,6 +29,7 @@
 #include "fuse_probe.hpp"
 #include "mount_backend.hpp"
 #include "saved_settings.hpp"
+#include "share_root.hpp"
 #include "shortcut.hpp"
 #include "web_assets.hpp"
 
@@ -293,7 +294,7 @@ bool LaunchBrowserWithRetries(const std::string &url, int max_attempts = 5, int 
 
 constexpr unsigned int kDefaultPort = 18080;
 constexpr char kServiceName[] = "ps5-network-mounting";
-constexpr char kVersion[] = "2.2.0";
+constexpr char kVersion[] = "2.2.1";
 constexpr int kNetHeapSize = 5 * 1024 * 1024;
 constexpr size_t kMaxBody = 64 * 1024;
 constexpr size_t kMaxHeader = 16 * 1024;
@@ -346,7 +347,8 @@ std::string StatusJson() {
           ",\"host\":" + Quote(g_saved_settings.host) +
           ",\"port\":" + std::to_string(g_saved_settings.port) +
           ",\"remote_path\":" + Quote(g_saved_settings.remote_path) +
-          ",\"username\":" + Quote(g_saved_settings.username) + "}"
+          ",\"username\":" + Quote(g_saved_settings.username) +
+          ",\"mountpoint\":" + Quote(g_saved_settings.mountpoint) + "}"
         : "null";
     pthread_mutex_unlock(&g_mount_api_lock);
 
@@ -494,8 +496,8 @@ HttpResponse HandleRequest(const std::string& method, const std::string& raw_pat
             return ApiError(400, "invalid_remote_path", "NFS requires an absolute export path, for example /mnt/dataPool/games.");
         if (protocol == "smb" && remote.front() == '/')
             return ApiError(400, "invalid_remote_path", "SMB path must be ShareName or ShareName/subfolder without a leading slash.");
-        if (mountpoint != "/hostapp")
-            return ApiError(400, "unsafe_mountpoint", "For safety, the only allowed mountpoint is /hostapp.");
+        if (!ps5nm::IsSafeShareRoot(mountpoint))
+            return ApiError(400, "unsafe_mountpoint", "Choose /hostapp or a safe path under /data, such as /data/roms. This is not a system mount.");
 
         std::string error;
         pthread_mutex_lock(&g_mount_api_lock);
@@ -503,7 +505,7 @@ HttpResponse HandleRequest(const std::string& method, const std::string& raw_pat
                                            username, password, &error);
         std::string settings_warning;
         if (mounted) {
-            ps5nm::SavedSettings settings{protocol, host, port, remote, username, password};
+            ps5nm::SavedSettings settings{protocol, host, port, remote, username, password, mountpoint};
             if (ps5nm::SaveSettings(settings, &settings_warning)) {
                 g_saved_settings = std::move(settings);
                 g_has_saved_settings = true;
@@ -526,7 +528,7 @@ HttpResponse HandleRequest(const std::string& method, const std::string& raw_pat
         pthread_mutex_lock(&g_mount_api_lock);
         const bool has_saved = g_has_saved_settings;
         const bool mounted = has_saved && g_mount.Mount(g_saved_settings.protocol, g_saved_settings.host,
-            g_saved_settings.port, g_saved_settings.remote_path, "/hostapp",
+            g_saved_settings.port, g_saved_settings.remote_path, g_saved_settings.mountpoint,
             g_saved_settings.username, g_saved_settings.password, &error);
         pthread_mutex_unlock(&g_mount_api_lock);
         if (!has_saved) return ApiError(404, "not_configured", "No saved share settings were found.");
@@ -594,6 +596,13 @@ HttpResponse HandleRequest(const std::string& method, const std::string& raw_pat
         const bool sent = SendToastWithRetries(msg, 3, 300);
         return {200, "application/json; charset=utf-8",
                 std::string("{\"ok\":") + (sent ? "true" : "false") + ",\"message\":" + Quote(msg) + "}", "Access-Control-Allow-Origin: *"};
+    }
+
+    if (method == "POST" && path == "/api/v1/shortcut/remove") {
+        const auto removed = ps5nm::RemoveHomeScreenShortcut();
+        const std::string response = "{\"ok\":" + std::string(removed.success ? "true" : "false") +
+            ",\"path\":" + Quote(removed.path) + ",\"message\":" + Quote(removed.message) + "}";
+        return {removed.http_status, "application/json; charset=utf-8", response, "Access-Control-Allow-Origin: *"};
     }
 
     if (method == "POST" && path == "/api/v1/unmount") {
@@ -854,7 +863,7 @@ void* StartupWorker(void* arg) {
                 attached = g_mount.Status().mounted;
             } else {
                 attached = g_mount.Mount(g_saved_settings.protocol, g_saved_settings.host,
-                    g_saved_settings.port, g_saved_settings.remote_path, "/hostapp",
+                    g_saved_settings.port, g_saved_settings.remote_path, g_saved_settings.mountpoint,
                     g_saved_settings.username, g_saved_settings.password, &error);
             }
             pthread_mutex_unlock(&g_mount_api_lock);
@@ -1069,7 +1078,7 @@ int main() {
     pthread_mutex_lock(&g_mount_api_lock);
     std::string unmount_error;
     if (ps5nm::Vfs::Instance().Attached() &&
-        !g_mount.Unmount("/hostapp", &unmount_error) && !unmount_error.empty())
+        !g_mount.Unmount(ps5nm::Vfs::Instance().Root(), &unmount_error) && !unmount_error.empty())
         LogKlog("Mount cleanup during shutdown failed: " + unmount_error);
     pthread_mutex_unlock(&g_mount_api_lock);
     if (net_pool >= 0) (void)sceNetPoolDestroy(net_pool);

@@ -12,4 +12,5 @@ struct ShortcutResult {
 };
 
 ShortcutResult CreateHomeScreenShortcut(const std::string& launcher_elf);
+ShortcutResult RemoveHomeScreenShortcut();
 }

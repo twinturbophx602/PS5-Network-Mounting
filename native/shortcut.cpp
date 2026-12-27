@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -281,6 +282,49 @@ void RequestShadowMountScan(bool* detected) {
     }
     close(fd);
 }
+
+bool HasOnlyEntries(const std::string& path, std::initializer_list<const char*> allowed) {
+    DIR* dir = opendir(path.c_str());
+    if (!dir) return false;
+    bool valid = true;
+    struct dirent* entry;
+    while ((entry = readdir(dir)) != nullptr) {
+        if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0) continue;
+        bool known = false;
+        for (const char* name : allowed) {
+            if (std::strcmp(entry->d_name, name) == 0) { known = true; break; }
+        }
+        if (!known) { valid = false; break; }
+    }
+    closedir(dir);
+    return valid;
+}
+
+bool IsRegularFile(const std::string& path) {
+    struct stat info{};
+    return lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode);
+}
+
+bool IsOurShortcut(const std::string& root) {
+    struct stat info{};
+    const std::string sys = root + "/sce_sys";
+    const std::string param = sys + "/param.json";
+    if (lstat(root.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+        lstat(sys.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+        !HasOnlyEntries(root, {"eboot.bin", "sce_sys"}) ||
+        !HasOnlyEntries(sys, {"param.json", "icon0.png"}) ||
+        !IsRegularFile(root + "/eboot.bin") || !IsRegularFile(sys + "/icon0.png") ||
+        !IsRegularFile(param)) return false;
+    const int fd = open(param.c_str(), O_RDONLY);
+    if (fd < 0) return false;
+    char buffer[8193];
+    const ssize_t count = read(fd, buffer, sizeof(buffer));
+    close(fd);
+    if (count <= 0 || count >= static_cast<ssize_t>(sizeof(buffer))) return false;
+    const std::string content(buffer, static_cast<size_t>(count));
+    return content.find("\"titleId\": \"HBRW00001\"") != std::string::npos &&
+        content.find("\"contentId\": \"UP9000-HBRW00001_00-PS5NETMOUNT0001\"") != std::string::npos;
+}
 } // namespace
 
 ShortcutResult CreateHomeScreenShortcut(const std::string& launcher_elf) {
@@ -402,6 +446,39 @@ ShortcutResult CreateHomeScreenShortcut(const std::string& launcher_elf) {
     result.message = result.shadow_mountplus_detected
         ? "Shortcut installed; ShadowMountPlus was asked to scan. The tile should appear on the home screen shortly."
         : "Shortcut installed at " + install_root + ". ShadowMountPlus was not detected; launch it or wait for its next scan to register the home-screen tile.";
+    return result;
+}
+
+ShortcutResult RemoveHomeScreenShortcut() {
+    std::lock_guard<std::mutex> lock(g_shortcut_lock);
+    ShortcutResult result;
+    result.path = kHomebrewRoot + "/" + kTitleId;
+    struct stat info{};
+    if (lstat(result.path.c_str(), &info) != 0) {
+        result.http_status = errno == ENOENT ? 404 : 500;
+        result.message = errno == ENOENT ? "No PS5 Network Mounting shortcut was found." :
+            "Could not inspect the shortcut folder.";
+        return result;
+    }
+    if (!IsOurShortcut(result.path)) {
+        result.http_status = 409;
+        result.message = "Shortcut contents do not match this project; no files were removed.";
+        return result;
+    }
+    const std::string sys = result.path + "/sce_sys";
+    if (unlink((result.path + "/eboot.bin").c_str()) != 0) {
+        result.message = "Could not remove the shortcut launcher: " + std::string(std::strerror(errno));
+        return result;
+    }
+    if (unlink((sys + "/param.json").c_str()) != 0 || unlink((sys + "/icon0.png").c_str()) != 0 ||
+        rmdir(sys.c_str()) != 0 || rmdir(result.path.c_str()) != 0) {
+        result.message = "Could not finish removing the shortcut: " + std::string(std::strerror(errno));
+        return result;
+    }
+    RequestShadowMountScan(&result.shadow_mountplus_detected);
+    result.success = true;
+    result.http_status = 200;
+    result.message = "Shortcut files removed. Refresh the home screen if the tile remains visible.";
     return result;
 }
 } // namespace ps5nm
