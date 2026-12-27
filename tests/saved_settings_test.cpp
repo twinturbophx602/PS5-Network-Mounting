@@ -5,8 +5,14 @@
 #include <unistd.h>
 
 #include "saved_settings.hpp"
+#include "share_root.hpp"
 
 int main() {
+    assert(ps5nm::IsSafeShareRoot("/hostapp"));
+    assert(ps5nm::IsSafeShareRoot("/data/roms/ps5"));
+    assert(!ps5nm::IsSafeShareRoot("/data/homebrew/HBRW00001"));
+    assert(!ps5nm::IsSafeShareRoot("/data/roms/../other"));
+    assert(!ps5nm::IsSafeShareRoot("/system"));
     char dir[] = "/tmp/ps5nm-settings-XXXXXX";
     assert(mkdtemp(dir));
     assert(setenv("PS5NM_CONFIG_DIR", dir, 1) == 0);
@@ -20,10 +26,13 @@ int main() {
     assert(ps5nm::LoadSavedSettings(&loaded, &error));
     assert(loaded.protocol == original.protocol && loaded.host == original.host);
     assert(loaded.remote_path == original.remote_path && loaded.password == original.password);
+    assert(loaded.mountpoint == "/hostapp");
 
     original.password = "updated";
+    original.mountpoint = "/data/roms";
     assert(ps5nm::SaveSettings(original, &error));
-    assert(ps5nm::LoadSavedSettings(&loaded, &error) && loaded.password == "updated");
+    assert(ps5nm::LoadSavedSettings(&loaded, &error) && loaded.password == "updated" &&
+           loaded.mountpoint == "/data/roms");
     assert(chmod(file.c_str(), 0644) == 0);
     error.clear();
     assert(!ps5nm::LoadSavedSettings(&loaded, &error) && !error.empty());
