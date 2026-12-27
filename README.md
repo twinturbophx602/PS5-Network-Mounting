@@ -133,6 +133,16 @@ make test
 The `PS5 payload build` workflow builds the ELF and publishes it as a release when `main`
 changes. [`docs/BUILD.md`](docs/BUILD.md) has the details.
 
+### Firmware 14.40 with ElNino
+
+Run ElNino until Payload Manager or elfldr is active, then send the ELF built by this
+project. The CI workflow pins an upstream PS5 Payload SDK revision with 14.40 startup
+support. If the ELF opens and immediately exits, check whether port `18080` is already
+serving this app and inspect `/data/PS5NetworkMounting/ps5nm.log` on the console.
+An ELF compiled with an older SDK may fail before this log is created; rebuild using
+the pinned SDK. A successful launch leaves the HTTP panel available at
+`http://<ps5-ip>:18080`. The NFS/SMB share is available only inside this payload.
+
 ---
 
 ## Credits
