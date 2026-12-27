@@ -28,6 +28,7 @@
 #include "diagnostic_log.hpp"
 #include "fuse_probe.hpp"
 #include "mount_backend.hpp"
+#include "saved_settings.hpp"
 #include "shortcut.hpp"
 #include "web_assets.hpp"
 
@@ -292,7 +293,7 @@ bool LaunchBrowserWithRetries(const std::string &url, int max_attempts = 5, int 
 
 constexpr unsigned int kDefaultPort = 18080;
 constexpr char kServiceName[] = "ps5-network-mounting";
-constexpr char kVersion[] = "2.1.1";
+constexpr char kVersion[] = "2.2.0";
 constexpr int kNetHeapSize = 5 * 1024 * 1024;
 constexpr size_t kMaxBody = 64 * 1024;
 constexpr size_t kMaxHeader = 16 * 1024;
@@ -300,6 +301,8 @@ constexpr int kMaxConcurrentClients = 32;
 
 ps5nm::MountBackend g_mount;
 pthread_mutex_t g_mount_api_lock = PTHREAD_MUTEX_INITIALIZER;
+ps5nm::SavedSettings g_saved_settings;
+bool g_has_saved_settings = false;  // protected by g_mount_api_lock
 std::atomic<bool> g_browser_launched{false};
 volatile sig_atomic_t g_server_socket = -1;
 volatile sig_atomic_t g_stop_requested = 0;
@@ -337,6 +340,14 @@ std::string Quote(const std::string& s) { return "\"" + JsonEscape(s) + "\""; }
 std::string StatusJson() {
     pthread_mutex_lock(&g_mount_api_lock);
     const auto s = g_mount.Status();
+    const bool saved = g_has_saved_settings;
+    const std::string saved_public = saved
+        ? "{\"protocol\":" + Quote(g_saved_settings.protocol) +
+          ",\"host\":" + Quote(g_saved_settings.host) +
+          ",\"port\":" + std::to_string(g_saved_settings.port) +
+          ",\"remote_path\":" + Quote(g_saved_settings.remote_path) +
+          ",\"username\":" + Quote(g_saved_settings.username) + "}"
+        : "null";
     pthread_mutex_unlock(&g_mount_api_lock);
 
     const auto ips = g_server_bind == "0.0.0.0"
@@ -351,6 +362,8 @@ std::string StatusJson() {
         ",\"version\":" + Quote(kVersion) + ",\"port\":" + std::to_string(g_server_port) +
         ",\"url\":" + Quote(g_server_url) + ",\"urls\":" + urls +
         ",\"browser_launched\":" + std::string(g_browser_launched.load() ? "true" : "false") +
+        ",\"settings_saved\":" + std::string(saved ? "true" : "false") +
+        ",\"saved_connection\":" + saved_public +
         ",\"mode\":\"in-process\"" +
         ",\"mounted\":" + std::string(s.mounted ? "true" : "false") +
         ",\"can_disconnect\":" + std::string(s.can_disconnect ? "true" : "false") +
@@ -488,8 +501,49 @@ HttpResponse HandleRequest(const std::string& method, const std::string& raw_pat
         pthread_mutex_lock(&g_mount_api_lock);
         const bool mounted = g_mount.Mount(protocol, host, port, remote, mountpoint,
                                            username, password, &error);
+        std::string settings_warning;
+        if (mounted) {
+            ps5nm::SavedSettings settings{protocol, host, port, remote, username, password};
+            if (ps5nm::SaveSettings(settings, &settings_warning)) {
+                g_saved_settings = std::move(settings);
+                g_has_saved_settings = true;
+            } else {
+                ps5nm::LogEvent("WARN", "settings", settings_warning);
+            }
+        }
         pthread_mutex_unlock(&g_mount_api_lock);
         if (!mounted) return ApiError(500, "mount_failed", error);
+        std::string response = StatusJson();
+        if (!settings_warning.empty()) {
+            response.pop_back();
+            response += ",\"settings_warning\":" + Quote(settings_warning) + "}";
+        }
+        return {200, "application/json; charset=utf-8", response, "Access-Control-Allow-Origin: *"};
+    }
+
+    if (method == "POST" && path == "/api/v1/reconnect") {
+        std::string error;
+        pthread_mutex_lock(&g_mount_api_lock);
+        const bool has_saved = g_has_saved_settings;
+        const bool mounted = has_saved && g_mount.Mount(g_saved_settings.protocol, g_saved_settings.host,
+            g_saved_settings.port, g_saved_settings.remote_path, "/hostapp",
+            g_saved_settings.username, g_saved_settings.password, &error);
+        pthread_mutex_unlock(&g_mount_api_lock);
+        if (!has_saved) return ApiError(404, "not_configured", "No saved share settings were found.");
+        if (!mounted) return ApiError(500, "mount_failed", error);
+        return {200, "application/json; charset=utf-8", StatusJson(), "Access-Control-Allow-Origin: *"};
+    }
+
+    if (method == "POST" && path == "/api/v1/forget") {
+        std::string error;
+        pthread_mutex_lock(&g_mount_api_lock);
+        const bool forgotten = ps5nm::ForgetSavedSettings(&error);
+        if (forgotten) {
+            g_saved_settings = {};
+            g_has_saved_settings = false;
+        }
+        pthread_mutex_unlock(&g_mount_api_lock);
+        if (!forgotten) return ApiError(500, "forget_failed", error);
         return {200, "application/json; charset=utf-8", StatusJson(), "Access-Control-Allow-Origin: *"};
     }
 
@@ -788,14 +842,39 @@ void* StartupWorker(void* arg) {
     LogKlog("[startup] Background startup worker began; waiting 300ms for system services to settle");
     usleep(300 * 1000);
 
+    pthread_mutex_lock(&g_mount_api_lock);
+    const bool configured = g_has_saved_settings;
+    pthread_mutex_unlock(&g_mount_api_lock);
+    if (configured) {
+        bool attached = false;
+        std::string error;
+        for (int attempt = 0; attempt < 3 && !attached; ++attempt) {
+            pthread_mutex_lock(&g_mount_api_lock);
+            if (!g_has_saved_settings || g_mount.Status().mounted) {
+                attached = g_mount.Status().mounted;
+            } else {
+                attached = g_mount.Mount(g_saved_settings.protocol, g_saved_settings.host,
+                    g_saved_settings.port, g_saved_settings.remote_path, "/hostapp",
+                    g_saved_settings.username, g_saved_settings.password, &error);
+            }
+            pthread_mutex_unlock(&g_mount_api_lock);
+            if (!attached && attempt < 2) usleep(2000 * 1000);
+        }
+        args->toast_message = attached ? "PS5 Network Mounting v" + std::string(kVersion) +
+            "\nSaved share connected" : "PS5 Network Mounting v" + std::string(kVersion) +
+            "\nSaved share could not connect. Open " + args->web_url;
+        if (!attached) LogKlog("[startup] Saved share connection failed: " + error);
+    }
+
     LogKlog("[startup] Sending startup notification toast");
     SendToastWithRetries(args->toast_message, 5, 500);
 
-    if (std::getenv("PS5NM_NO_BROWSER") == nullptr || std::strcmp(std::getenv("PS5NM_NO_BROWSER"), "1") != 0) {
+    if (!configured && (std::getenv("PS5NM_NO_BROWSER") == nullptr || std::strcmp(std::getenv("PS5NM_NO_BROWSER"), "1") != 0)) {
         LogKlog("[startup] Launching WebKit browser pointing to " + args->web_url);
         g_browser_launched.store(LaunchBrowserWithRetries(args->web_url, 5, 1000));
     } else {
-        LogKlog("[startup] Automatic browser launch disabled by PS5NM_NO_BROWSER=1");
+        LogKlog(configured ? "[startup] Saved share configured; browser stays closed" :
+                            "[startup] Automatic browser launch disabled by PS5NM_NO_BROWSER=1");
     }
 
     delete args;
@@ -805,6 +884,9 @@ void* StartupWorker(void* arg) {
 int main() {
     (void)ps5nm::InitDiagnosticLog();
     LogKlog("Initializing PS5 Network Mounting payload");
+    std::string settings_error;
+    g_has_saved_settings = ps5nm::LoadSavedSettings(&g_saved_settings, &settings_error);
+    if (!settings_error.empty()) LogKlog("[startup] " + settings_error);
     {
         const ps5nm::FuseProbe fuse = ps5nm::ProbeFuseEnvironment(false);
         LogKlog(std::string("[probe] /dev/fuse ") +

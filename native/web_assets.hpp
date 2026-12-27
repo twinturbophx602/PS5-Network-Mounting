@@ -417,6 +417,8 @@ footer {
         <div class="actions">
           <button class="btn-primary" id="connectBtn" type="submit">Connect &amp; Attach</button>
           <button class="btn-danger" id="disconnectBtn" type="button" disabled>Disconnect</button>
+          <button class="btn-secondary" id="reconnectBtn" type="button" disabled>Reconnect Saved Share</button>
+          <button class="btn-secondary" id="forgetBtn" type="button" disabled>Forget Saved Settings</button>
           <button class="btn-secondary" id="refreshBtn" type="button">Refresh Status</button>
 
           <button class="btn-secondary" id="errorLogBtn" type="button">Download Error Log</button>
@@ -446,6 +448,7 @@ footer {
         <div class="statrow"><span>Remote Endpoint</span><strong id="endpoint">—</strong></div>
         <div class="statrow"><span>Share Root</span><strong id="mountpointStatus">/hostapp</strong></div>
         <div class="statrow"><span>Share State</span><strong id="shareState">Idle</strong></div>
+        <div class="statrow"><span>Next Launch</span><strong id="savedState">Needs setup</strong></div>
         <div class="statrow"><span>Open Files</span><strong id="openFiles">0</strong></div>
         <div class="statrow"><span>Requests Served</span><strong id="requestsServed">0</strong></div>
         <div class="statrow"><span>Bytes Served</span><strong id="bytesServed">0 B</strong></div>
@@ -468,6 +471,7 @@ footer {
 (() => {
   const $ = id => document.getElementById(id);
   const form = $('connectForm'), protocol = $('protocol');
+  let initialized = false;
   const defaultPorts = { nfs: 2049, smb: 445 };
   const descriptions = {
     nfs: [
@@ -546,6 +550,23 @@ footer {
   }
 
   function applyStatus(data) {
+    if (!initialized) {
+      initialized = true;
+      const saved = data.saved_connection;
+      if (saved) {
+        protocol.value = saved.protocol;
+        $('host').value = saved.host || '';
+        $('remotePath').value = saved.remote_path || '';
+        $('username').value = saved.username || '';
+        $('password').value = '';
+        $('customPort').checked = !!saved.port;
+        $('port').disabled = !saved.port;
+        $('port').value = saved.port || '';
+        updateProtocol();
+        setNotice(data.mounted ? 'Saved share connected automatically. The setup browser stays closed on later launches.' :
+          'Saved settings found. Use Reconnect Saved Share to try again.', data.mounted ? 'ok' : 'info');
+      }
+    }
     $('apiStatus').textContent = 'Online';
     $('payloadVersion').textContent = data.version || '—';
     const urls = Array.isArray(data.urls) && data.urls.length ? data.urls : (data.url ? [data.url] : []);
@@ -556,6 +577,7 @@ footer {
     $('endpoint').textContent = data.endpoint || '—';
     $('mountpointStatus').textContent = data.mountpoint || $('mountpoint').value || '/hostapp';
     $('shareState').textContent = data.share_state || (data.mounted ? 'Attached' : 'Idle');
+    $('savedState').textContent = data.settings_saved ? 'Auto-connect; panel hidden' : 'Setup panel opens';
     $('openFiles').textContent = String(data.open_files != null ? data.open_files : 0);
     $('requestsServed').textContent = String(data.requests != null ? data.requests : 0);
     $('bytesServed').textContent = formatBytes(data.bytes_served || 0);
@@ -571,6 +593,8 @@ footer {
     }
     $('disconnectBtn').disabled = !(data.can_disconnect !== undefined ? data.can_disconnect : data.mounted);
     $('connectBtn').disabled = !!data.mounted;
+    $('reconnectBtn').disabled = !data.settings_saved || !!data.mounted;
+    $('forgetBtn').disabled = !data.settings_saved;
   }
 
   async function refresh() {
@@ -688,7 +712,9 @@ footer {
 
     try {
       const result = await api('/mount', { method: 'POST', body: JSON.stringify(body) });
-      setNotice(result.message || 'Share attached under ' + body.mountpoint, 'ok');
+      $('password').value = '';
+      setNotice(result.settings_warning ? 'Share attached, but settings were not saved: ' + result.settings_warning :
+        'Share attached and saved for the next launch.', result.settings_warning ? 'error' : 'ok');
       await refresh();
     } catch (err) {
       setNotice('Attach failed: ' + err.message, 'error');
@@ -709,6 +735,29 @@ footer {
       setNotice('Disconnect failed: ' + err.message, 'error');
       await refresh();
     }
+  });
+
+  $('reconnectBtn').addEventListener('click', async () => {
+    $('reconnectBtn').disabled = true;
+    setNotice('Connecting with saved settings.', 'info');
+    try {
+      await api('/reconnect', { method: 'POST', body: '{}' });
+      setNotice('Saved share attached.', 'ok');
+    } catch (err) {
+      setNotice('Saved connection failed: ' + err.message, 'error');
+    } finally { await refresh(); }
+  });
+
+  $('forgetBtn').addEventListener('click', async () => {
+    if (!confirm('Forget saved share settings and SMB credentials? The current connection stays active until disconnected.')) return;
+    $('forgetBtn').disabled = true;
+    try {
+      await api('/forget', { method: 'POST', body: '{}' });
+      $('password').value = '';
+      setNotice('Saved settings removed. The setup panel will open on the next launch.', 'ok');
+    } catch (err) {
+      setNotice('Could not forget settings: ' + err.message, 'error');
+    } finally { await refresh(); }
   });
 
   updateProtocol();
