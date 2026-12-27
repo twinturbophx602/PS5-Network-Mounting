@@ -20,6 +20,12 @@ fi
 
 make clean PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK" ORBISDEV="$ORBISDEV"
 make PS5_PAYLOAD_SDK="$PS5_PAYLOAD_SDK" ORBISDEV="$ORBISDEV"
-test -s build/PS5NetworkMounting.elf
-echo "Created build/PS5NetworkMounting.elf"
+version=$(sed -n 's/^VERSION := //p' Makefile)
+if [ -z "$version" ]; then
+  echo "Could not read VERSION from Makefile" >&2
+  exit 2
+fi
+elf="build/PS5NetworkMounting-v${version}.elf"
+test -s "$elf"
+echo "Created $elf"
 echo "Console-side NFS and SMB smoke tests are still required before a build is verified."
