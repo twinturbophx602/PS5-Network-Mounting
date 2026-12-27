@@ -12,17 +12,17 @@ PS5_PAYLOAD_SDK ?= /opt/ps5-payload-sdk
 ORBISDEV ?= $(PS5_PAYLOAD_SDK)/target/user/homebrew
 BUILD := build
 
-VERSION := 2.1.1
+VERSION := 2.2.0
 TARGET := $(BUILD)/PS5NetworkMounting-v$(VERSION).elf
 LAUNCHER := $(BUILD)/PS5NetworkMountingLauncher.elf
 LAUNCHER_OBJECT := $(BUILD)/launcher.elf.o
 
 CORE_SRC := native/main.cpp native/mount_backend.cpp native/vfs.cpp \
-            native/shortcut.cpp native/diagnostic_log.cpp native/fuse_probe.cpp
+            native/shortcut.cpp native/diagnostic_log.cpp native/fuse_probe.cpp native/saved_settings.cpp
 SHARE_SRC := native/nfs_share.cpp native/smb_share.cpp native/posix_shim.cpp
 SRC := $(CORE_SRC) $(SHARE_SRC)
 HEADERS := native/share.hpp native/vfs.hpp native/mount_backend.hpp native/shortcut.hpp \
-           native/diagnostic_log.hpp native/fuse_probe.hpp native/json.hpp native/web_assets.hpp
+           native/diagnostic_log.hpp native/fuse_probe.hpp native/saved_settings.hpp native/json.hpp native/web_assets.hpp
 
 PS5NM_EMBED_LAUNCHER ?= 1
 WRAPS := $(shell sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$$/d' native/wrap.list | sed 's/^/-Wl,--wrap=/')
@@ -45,8 +45,8 @@ endif
 HOST_FLAGS := -std=c++17 -O2 -Wall -Wextra -Inative -DPS5NM_HOST -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
 HOST := $(BUILD)/ps5nm-host
 HOST_SRC := native/main.cpp native/mount_backend.cpp native/vfs.cpp native/shortcut.cpp \
-            native/diagnostic_log.cpp native/fuse_probe.cpp tests/net_stubs.cpp
-TESTS := $(BUILD)/test-json $(BUILD)/test-vfs $(BUILD)/test-shim
+            native/diagnostic_log.cpp native/fuse_probe.cpp native/saved_settings.cpp tests/net_stubs.cpp
+TESTS := $(BUILD)/test-json $(BUILD)/test-vfs $(BUILD)/test-shim $(BUILD)/test-settings
 
 ifneq ($(wildcard $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk),)
 include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
@@ -113,10 +113,14 @@ $(BUILD)/test-vfs: tests/vfs_test.cpp tests/fake_backend.hpp native/vfs.cpp nati
 $(BUILD)/test-shim: tests/shim_host_test.cpp tests/fake_backend.hpp native/vfs.cpp native/posix_shim.cpp native/diagnostic_log.cpp | $(BUILD)
 	$(CXX) $(HOST_FLAGS) $(WRAPS) tests/shim_host_test.cpp native/vfs.cpp native/posix_shim.cpp native/diagnostic_log.cpp -o $@ -pthread
 
+$(BUILD)/test-settings: tests/saved_settings_test.cpp native/saved_settings.cpp native/saved_settings.hpp native/json.hpp | $(BUILD)
+	$(CXX) $(HOST_FLAGS) tests/saved_settings_test.cpp native/saved_settings.cpp -o $@
+
 test: $(TESTS) host check-arch
 	$(BUILD)/test-json
 	$(BUILD)/test-vfs
 	$(BUILD)/test-shim
+	$(BUILD)/test-settings
 	python3 tests/http_smoke.py
 
 clean:

@@ -82,6 +82,16 @@ right layer — that requires the kernel FUSE path this project deliberately dro
 2. Open `http://<ps5-ip>:18080` from the console browser or any device on the LAN.
 3. Choose NFS or SMB, fill in the server and share details, and press **Connect & Attach**.
 
+After the first successful connection, version 2.2.0 saves the share details on the console
+and reconnects when the payload starts again. The setup browser opens on the first run;
+after settings have been saved it stays closed. Open `http://<ps5-ip>:18080` from a PC or
+the PS5 browser whenever you want to inspect or change the connection. **Reconnect Saved
+Share** retries without entering the SMB password; **Forget Saved Settings** removes the
+saved connection but leaves an already attached share running until it is disconnected.
+Settings are stored in `/data/PS5NetworkMounting/private/share.json` in a private `0700`
+folder and `0600` file. The SMB password is stored there in clear text so the payload can
+reconnect without prompting. Do not expose the PS5 panel to untrusted networks.
+
 - **NFS:** server `192.168.1.50`, export `/mnt/dataPool/games`, and no port: the payload then
   asks the portmapper, and falls back to NFS v4 on `2049`.
 - **SMB:** server `192.168.1.50`, share `games` or `games/PS5`, plus a user and password if the
