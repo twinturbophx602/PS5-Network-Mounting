@@ -82,7 +82,8 @@ right layer — that requires the kernel FUSE path this project deliberately dro
 2. Open `http://<ps5-ip>:18080` from the console browser or any device on the LAN.
 3. Choose NFS or SMB, fill in the server and share details, and press **Connect & Attach**.
 
-After the first successful connection, version 2.2.0 saves the share details on the console
+After the first successful connection, version 2.2.1 saves the share details and chosen
+in-process share root on the console
 and reconnects when the payload starts again. The setup browser opens on the first run;
 after settings have been saved it stays closed. Open `http://<ps5-ip>:18080` from a PC or
 the PS5 browser whenever you want to inspect or change the connection. **Reconnect Saved
@@ -98,7 +99,11 @@ reconnect without prompting. Do not expose the PS5 panel to untrusted networks.
   server needs them (leave blank for guest). Port `445` is used unless **Use a custom port** is
   ticked in the panel.
 
-From then on, code inside the payload reads `/hostapp/...` from the share. Disconnecting closes
+From then on, code inside the payload reads the chosen share root (default `/hostapp`) from
+the share. This is a process-local file layer, not a system mount: PS5Upload and other apps
+will see an ordinary, empty directory at the same path. A system-visible network mount on
+firmware 14.40 needs a compatible kernel mount provider, which this payload does not include.
+Disconnecting closes
 the session; handles already open stay readable until they are closed.
 
 ### Environment variables
@@ -122,7 +127,8 @@ the session; handles already open stay readable until they are closed.
 | `/api/v1/unmount` | `POST` | Detach the share |
 | `/api/v1/log` | `GET` | Download the diagnostic log |
 | `/api/v1/browser` | `POST` | Open the panel in the PS5 browser |
-| `/api/v1/shortcut` | `POST` | Create the home-screen shortcut |
+| `/api/v1/shortcut` | `POST` | Create the panel browser shortcut (does not start the payload) |
+| `/api/v1/shortcut/remove` | `POST` | Remove this project's panel browser shortcut files |
 | `/api/v1/notify` | `POST` | Send a toast notification |
 
 `POST` bodies are JSON; requests whose `Origin` does not match the `Host` are refused. See
