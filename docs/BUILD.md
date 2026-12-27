@@ -6,12 +6,13 @@
 
 - The PS5 payload SDK (`PS5_PAYLOAD_SDK`, for `toolchain/prospero.mk` and `prospero-clang`).
 - `ORBISDEV` providing `include/nfsc/libnfs.h`, `include/smb2/libsmb2.h` and the static
-  libraries `libnfs.a`, `libsmb2.a`, `libssl.a`, `libcrypto.a`, `libz.a`.
+libraries `libnfs.a`, `libsmb2.a`, `libssl.a`, `libcrypto.a`, `libz.a`.
 
 The CI workflow builds the SDK and those libraries from
 [`pacbrew-repo`](https://github.com/ps5-payload-dev/pacbrew-repo) (`sdk`, `openlibm`, `libcxx`,
-`zlib`, `openssl`, `libnfs`, `libsmb2`) against the organization's SDK checkout. FUSE and
-Itemzflow are no longer needed.
+`zlib`, `openssl`, `libnfs`, `libsmb2`) against the pinned upstream SDK. FUSE and
+Itemzflow are no longer needed. For 14.40, the CI build pins upstream PS5 Payload SDK
+commit `dfcd88c`, which includes the 14.40 CRT case.
 
 ### Host
 
@@ -30,10 +31,18 @@ make test
 PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk \
 ORBISDEV=$PS5_PAYLOAD_SDK/target/user/homebrew \
 make
+
+# The wrapper also verifies that the versioned ELF was produced
+scripts/build_ps5.sh
 ```
 
 Output: `build/PS5NetworkMounting-v<version>.elf`, with `<version>` taken from `VERSION` in the
 Makefile. `make test` fails when that value and `kVersion` in `native/main.cpp` disagree.
+
+On a PS5 running 14.40, load the ELF through ElNino's Payload Manager or elfldr after
+the exploit succeeds. This payload has no firmware offsets of its own. A build with the
+14.40-capable SDK still requires an on-console startup and NFS/SMB check before it is
+verified. Its in-process share is not visible to games or other applications.
 
 ## What `make test` runs
 
