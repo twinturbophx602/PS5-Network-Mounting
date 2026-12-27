@@ -16,21 +16,21 @@ The control panel (`text/html`).
 {
   "state": "ready",
   "service": "ps5-network-mounting",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "mode": "in-process",
   "port": 18080,
   "url": "http://192.168.1.20:18080",
   "urls": ["http://192.168.1.20:18080"],
   "browser_launched": true,
   "settings_saved": true,
-  "saved_connection": {"protocol":"smb","host":"192.168.0.5","port":0,"remote_path":"12tb/roms","username":"user"},
+  "saved_connection": {"protocol":"smb","host":"192.168.0.5","port":0,"remote_path":"12tb/roms","username":"user","mountpoint":"/hostapp"},
   "mounted": true,
   "can_disconnect": true,
   "share_state": "NFS v3, export /volume1/PS2",
   "protocol": "nfs",
   "endpoint": "nfs://192.168.1.50:2049/volume1/PS2",
   "mountpoint": "/hostapp",
-  "last_result": "NFS share attached read-only at /hostapp.",
+  "last_result": "NFS share connected in this payload at /hostapp.",
   "open_files": 2,
   "reads": 312,
   "requests": 340,
@@ -43,7 +43,8 @@ The control panel (`text/html`).
 `protocol`, `endpoint`, `share_state` and `last_error` are `null` when they do not apply.
 `saved_connection` is `null` when no settings have been saved. It never includes a password.
 `endpoint` omits the port when the protocol default is in use. `mode` is always `in-process`:
-the payload serves the share itself.
+the payload serves the share itself. Other processes, including PS5Upload, cannot read the
+remote files at the chosen root. This API does not create a kernel mount.
 
 ## `GET /api/v1/probe`
 
@@ -53,7 +54,7 @@ diagnostic: it tells you whether FUSE-based software can work on this console at
 ```json
 {
   "service": "ps5-network-mounting",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "mode": "in-process",
   "used_by_payload": false,
   "fuse": {
@@ -107,7 +108,7 @@ written to the diagnostic log.
 | `host` | hostname or IPv4 address |
 | `port` | optional; `1`–`65535`. Omitted or `0` uses the protocol default: SMB `445`, NFS the portmapper for v3 (v4 uses `2049`) |
 | `remote_path` | NFS: absolute export path. SMB: `ShareName` or `ShareName/subfolder` |
-| `mountpoint` | must be `/hostapp` |
+| `mountpoint` | required in-process root: `/hostapp` or a safe absolute path under `/data/` (for example `/data/roms`); no system mount is created |
 | `username`, `password` | SMB only; blank username means guest |
 
 Success returns `200` with the status object. Failures:
@@ -155,8 +156,16 @@ are still open stay readable until they are closed.
 
 ## `POST /api/v1/shortcut`
 
-Creates `/data/homebrew` if needed and asks ShadowMountPlus to rescan. Returns
+Creates `/data/homebrew` if needed and asks ShadowMountPlus to rescan. The tile opens the
+panel URL in the browser; it does not start the network payload. Returns
 `{"ok":true,"path":"...","shadow_mountplus_detected":true,"message":"..."}`.
+
+## `POST /api/v1/shortcut/remove`
+
+Removes only this project's recognizable `HBRW00001` browser shortcut files under
+`/data/homebrew`, then asks ShadowMountPlus to rescan. It refuses to delete a folder with
+unknown contents or metadata. Returns `404` when the shortcut is absent, `409` if the
+folder does not match, or `200` with `{"ok":true,"path":"...","message":"..."}`.
 
 ## `POST /api/v1/notify`
 
