@@ -12,7 +12,7 @@ The CI workflow builds the SDK and those libraries from
 [`pacbrew-repo`](https://github.com/ps5-payload-dev/pacbrew-repo) (`sdk`, `openlibm`, `libcxx`,
 `zlib`, `openssl`, `libnfs`, `libsmb2`) against the pinned upstream SDK. FUSE and
 Itemzflow are no longer needed. For 14.40, the CI build pins upstream PS5 Payload SDK
-commit `dfcd88c`, which includes the 14.40 CRT case.
+commit `dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0`, which includes the 14.40 CRT case.
 
 ### Host
 
