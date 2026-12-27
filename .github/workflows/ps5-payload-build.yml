@@ -22,6 +22,7 @@ jobs:
     env:
       PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
       ORBISDEV: /opt/ps5-payload-sdk/target/user/homebrew
+      PS5_SDK_REV: dfcd88c
     steps:
       - name: Check out the payload
         uses: actions/checkout@v4
@@ -29,8 +30,8 @@ jobs:
       - name: Check out the PS5 SDK
         uses: actions/checkout@v4
         with:
-          repository: sweenyxsky-oss/sdk
-          ref: master
+          repository: ps5-payload-dev/sdk
+          ref: ${{ env.PS5_SDK_REV }}
           path: deps/sdk
 
       - name: Install build-host dependencies
@@ -51,23 +52,17 @@ jobs:
           git clone --depth 1 https://github.com/ps5-payload-dev/pacbrew-repo.git /tmp/pacbrew-repo
           cd /tmp/pacbrew-repo
           python3 - <<'PY'
+          import os
           from pathlib import Path
           recipe = Path("sdk/PKGBUILD")
           contents = recipe.read_text()
-          contents = contents.replace(
-              "https://github.com/ps5-payload-dev/sdk.git",
-              "https://github.com/sweenyxsky-oss/sdk.git",
-          )
-          contents = contents.replace(
-              "git describe --tags --long | sed 's/^[^0-9]*//; s/\\([^-]*-g\\)/r\\1/; s/-/./g'",
-              "printf '1.0.r%s.g%s' \"$(git rev-list --count HEAD)\" \"$(git rev-parse --short HEAD)\"",
-          )
-          if "https://github.com/sweenyxsky-oss/sdk.git" not in contents:
-              raise SystemExit("failed to select the organization SDK source")
-          if "git describe --tags --long" in contents:
-              raise SystemExit("SDK package version still requires upstream tags")
+          source = "git+https://github.com/ps5-payload-dev/sdk.git"
+          if contents.count(source) != 1:
+              raise SystemExit("SDK recipe source changed; inspect before pinning")
+          contents = contents.replace(source, source + "#commit=" + os.environ["PS5_SDK_REV"])
           recipe.write_text(contents)
           PY
+          grep -q 'case 0x14400000:' "$GITHUB_WORKSPACE/deps/sdk/crt/kernel.c"
           for package in sdk openlibm libcxx zlib openssl libnfs libsmb2; do
             pushd "$package"
             rm -f ./*.pkg.tar.gz
