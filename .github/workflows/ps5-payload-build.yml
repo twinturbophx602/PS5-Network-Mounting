@@ -22,7 +22,7 @@ jobs:
     env:
       PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
       ORBISDEV: /opt/ps5-payload-sdk/target/user/homebrew
-      PS5_SDK_REV: dfcd88c
+      PS5_SDK_REV: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
     steps:
       - name: Check out the payload
         uses: actions/checkout@v4
