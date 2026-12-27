@@ -99,10 +99,8 @@ NodeInfo FolderNode() {
     return node;
 }
 
-// Verifies that `path` is a readable folder. libsmb2 sends a stat as an SMB2 CREATE with
-// the name exactly as given, and a few servers (notably on the share root "/") answer that
-// with an error while opening and listing the same folder works. Try the stat, then the
-// listing, and report both failures when neither works.
+// Verifies that `path` is a readable folder. Paths here are relative to the connected
+// SMB share. Some servers do not allow stat on the share root, but allow opendir.
 bool CheckFolder(smb2_context* ctx, const std::string& path, NodeInfo* out, std::string* why) {
     struct smb2_stat_64 st {};
     if (smb2_stat(ctx, path.c_str(), &st) == 0) {
@@ -115,9 +113,11 @@ bool CheckFolder(smb2_context* ctx, const std::string& path, NodeInfo* out, std:
     }
     const std::string stat_error = SmbError(ctx);
 
-    // The root is reachable as "/" and as the empty name, depending on the server.
-    const char* candidates[] = {path.c_str(), path == "/" ? "" : path.c_str()};
+    // For the share root, try an empty name as a fallback for servers that
+    // use it instead of ".". Never send an absolute path within a share.
+    const char* candidates[] = {path.c_str(), path == "." ? "" : nullptr};
     for (const char* candidate : candidates) {
+        if (!candidate) continue;
         struct smb2dir* dir = smb2_opendir(ctx, candidate);
         if (!dir) continue;
         smb2_closedir(ctx, dir);
@@ -422,12 +422,12 @@ private:
         return session_;
     }
 
-    // "/" + base + rel, always absolute: libsmb2 accepts "/" for the share root.
+    // libsmb2 paths are relative to the connected share. The VFS supplies rel
+    // with a leading slash; remove it only when there is no base folder.
     static std::string Remote(const SmbSession& session, const std::string& rel) {
-        std::string path = "/";
-        path += session.base;
-        path += rel;
-        return path;
+        const size_t offset = session.base.empty() && !rel.empty() && rel.front() == '/' ? 1 : 0;
+        const std::string path = session.base + rel.substr(offset);
+        return path.empty() ? std::string(".") : path;
     }
 
     ShareSpec spec_;
