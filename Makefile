@@ -12,7 +12,7 @@ PS5_PAYLOAD_SDK ?= /opt/ps5-payload-sdk
 ORBISDEV ?= $(PS5_PAYLOAD_SDK)/target/user/homebrew
 BUILD := build
 
-VERSION := 2.1.0
+VERSION := 2.1.1
 TARGET := $(BUILD)/PS5NetworkMounting-v$(VERSION).elf
 LAUNCHER := $(BUILD)/PS5NetworkMountingLauncher.elf
 LAUNCHER_OBJECT := $(BUILD)/launcher.elf.o
